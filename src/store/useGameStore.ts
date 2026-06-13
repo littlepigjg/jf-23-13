@@ -10,6 +10,18 @@ import {
   getCargoAtLevel,
   getDamageAtLevel,
 } from '../data/upgrades';
+import {
+  getModule,
+  getTotalShieldBonus,
+  getTotalCargoBonus,
+  hasScannerModule,
+  getScannerTier,
+  hasPricePrediction,
+  getTrendAccuracyBonus,
+  getInstalledModules,
+  SLOT_COUNT,
+} from '../data/modules';
+import type { Module, ScannerTier } from '../types/game';
 import { MarketService } from '../services/marketService';
 import { getGood } from '../data/goods';
 import { getRandomEvent } from '../data/events';
@@ -37,6 +49,18 @@ export interface GameStore extends GameState {
   upgradeCargo: () => boolean;
   upgradeWeapon: () => boolean;
   repairShield: () => boolean;
+
+  buyModule: (moduleId: string) => boolean;
+  sellModule: (moduleId: string) => boolean;
+  installModule: (moduleId: string, slotIndex: number) => boolean;
+  uninstallModule: (slotIndex: number) => boolean;
+  hasScanner: () => boolean;
+  getEffectiveMaxShield: () => number;
+  getEffectiveCargoCapacity: () => number;
+  getScannerTier: () => ScannerTier;
+  hasPricePredictionModule: () => boolean;
+  getTrendAccuracyBonus: () => number;
+  getInstalledModulesList: () => Module[];
 
   startTravel: (toPlanetId: string) => void;
   updateTravel: (dt: number) => void;
@@ -71,6 +95,12 @@ const createInitialState = (): GameState => {
     progress: 0,
   }));
 
+  const initialSlots: (string | null)[] = Array(SLOT_COUNT).fill(null);
+  const baseShield = getShieldAtLevel(1);
+  const baseCargo = getCargoAtLevel(1);
+  const shieldBonus = getTotalShieldBonus(initialSlots);
+  const cargoBonus = getTotalCargoBonus(initialSlots);
+
   return {
     credits: 1000,
     currentPlanetId: PLANETS[0].id,
@@ -78,10 +108,12 @@ const createInitialState = (): GameState => {
       shieldLevel: 1,
       cargoLevel: 1,
       weaponLevel: 1,
-      currentShield: getShieldAtLevel(1),
-      maxShield: getShieldAtLevel(1),
-      cargoCapacity: getCargoAtLevel(1),
+      currentShield: baseShield + shieldBonus,
+      maxShield: baseShield + shieldBonus,
+      cargoCapacity: baseCargo + cargoBonus,
       damage: getDamageAtLevel(1),
+      slots: initialSlots,
+      inventory: [],
     },
     cargo: [],
     planetPrices,
@@ -267,14 +299,17 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const cost = SHIELD_UPGRADES[nextLevel - 1].cost;
     if (state.credits < cost) return false;
 
-    const newMaxShield = getShieldAtLevel(nextLevel);
+    const baseShield = getShieldAtLevel(nextLevel);
+    const shieldBonus = getTotalShieldBonus(state.ship.slots);
+    const newMaxShield = baseShield + shieldBonus;
+    const shieldGain = newMaxShield - state.ship.maxShield;
     set({
       credits: state.credits - cost,
       ship: {
         ...state.ship,
         shieldLevel: nextLevel,
         maxShield: newMaxShield,
-        currentShield: newMaxShield,
+        currentShield: state.ship.currentShield + shieldGain,
       },
     });
     get().saveGame();
@@ -288,12 +323,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const cost = CARGO_UPGRADES[nextLevel - 1].cost;
     if (state.credits < cost) return false;
 
+    const baseCargo = getCargoAtLevel(nextLevel);
+    const cargoBonus = getTotalCargoBonus(state.ship.slots);
     set({
       credits: state.credits - cost,
       ship: {
         ...state.ship,
         cargoLevel: nextLevel,
-        cargoCapacity: getCargoAtLevel(nextLevel),
+        cargoCapacity: baseCargo + cargoBonus,
       },
     });
     get().saveGame();
@@ -332,6 +369,186 @@ export const useGameStore = create<GameStore>((set, get) => ({
     });
     get().saveGame();
     return true;
+  },
+
+  buyModule: (moduleId) => {
+    const state = get();
+    const module = getModule(moduleId);
+    if (!module) return false;
+    if (state.credits < module.price) return false;
+
+    set({
+      credits: state.credits - module.price,
+      ship: {
+        ...state.ship,
+        inventory: [...state.ship.inventory, moduleId],
+      },
+    });
+    get().saveGame();
+    return true;
+  },
+
+  sellModule: (moduleId) => {
+    const state = get();
+    const module = getModule(moduleId);
+    if (!module) return false;
+
+    const idx = state.ship.inventory.indexOf(moduleId);
+    if (idx === -1) return false;
+
+    const sellPrice = Math.floor(module.price * 0.7);
+    const newInventory = [...state.ship.inventory];
+    newInventory.splice(idx, 1);
+
+    set({
+      credits: state.credits + sellPrice,
+      ship: {
+        ...state.ship,
+        inventory: newInventory,
+      },
+    });
+    get().saveGame();
+    return true;
+  },
+
+  installModule: (moduleId, slotIndex) => {
+    const state = get();
+    if (slotIndex < 0 || slotIndex >= SLOT_COUNT) return false;
+
+    const invIdx = state.ship.inventory.indexOf(moduleId);
+    if (invIdx === -1) return false;
+
+    const module = getModule(moduleId);
+    if (!module) return false;
+
+    const newSlots = [...state.ship.slots];
+    const newInventory = [...state.ship.inventory];
+
+    if (newSlots[slotIndex]) {
+      newInventory.push(newSlots[slotIndex]!);
+    }
+
+    newInventory.splice(invIdx, 1);
+    newSlots[slotIndex] = moduleId;
+
+    const baseShield = getShieldAtLevel(state.ship.shieldLevel);
+    const baseCargo = getCargoAtLevel(state.ship.cargoLevel);
+    const shieldBonus = getTotalShieldBonus(newSlots);
+    const cargoBonus = getTotalCargoBonus(newSlots);
+    const newMaxShield = baseShield + shieldBonus;
+    const newCargoCapacity = baseCargo + cargoBonus;
+
+    const currentShield = Math.min(state.ship.currentShield, newMaxShield);
+
+    let newCargo = [...state.cargo];
+    const cargoUsed = newCargo.reduce((s, c) => s + c.quantity, 0);
+    if (cargoUsed > newCargoCapacity) {
+      let over = cargoUsed - newCargoCapacity;
+      for (let i = newCargo.length - 1; i >= 0 && over > 0; i--) {
+        const remove = Math.min(over, newCargo[i].quantity);
+        newCargo[i] = { ...newCargo[i], quantity: newCargo[i].quantity - remove };
+        over -= remove;
+      }
+      newCargo = newCargo.filter((c) => c.quantity > 0);
+    }
+
+    set({
+      ship: {
+        ...state.ship,
+        slots: newSlots,
+        inventory: newInventory,
+        maxShield: newMaxShield,
+        cargoCapacity: newCargoCapacity,
+        currentShield,
+      },
+      cargo: newCargo,
+    });
+    get().saveGame();
+    return true;
+  },
+
+  uninstallModule: (slotIndex) => {
+    const state = get();
+    if (slotIndex < 0 || slotIndex >= SLOT_COUNT) return false;
+    if (!state.ship.slots[slotIndex]) return false;
+
+    const moduleId = state.ship.slots[slotIndex]!;
+    const newSlots = [...state.ship.slots];
+    newSlots[slotIndex] = null;
+
+    const baseShield = getShieldAtLevel(state.ship.shieldLevel);
+    const baseCargo = getCargoAtLevel(state.ship.cargoLevel);
+    const shieldBonus = getTotalShieldBonus(newSlots);
+    const cargoBonus = getTotalCargoBonus(newSlots);
+    const newMaxShield = baseShield + shieldBonus;
+    const newCargoCapacity = baseCargo + cargoBonus;
+
+    const currentShield = Math.min(state.ship.currentShield, newMaxShield);
+
+    let newCargo = [...state.cargo];
+    const cargoUsed = newCargo.reduce((s, c) => s + c.quantity, 0);
+    if (cargoUsed > newCargoCapacity) {
+      let over = cargoUsed - newCargoCapacity;
+      for (let i = newCargo.length - 1; i >= 0 && over > 0; i--) {
+        const remove = Math.min(over, newCargo[i].quantity);
+        newCargo[i] = { ...newCargo[i], quantity: newCargo[i].quantity - remove };
+        over -= remove;
+      }
+      newCargo = newCargo.filter((c) => c.quantity > 0);
+    }
+
+    set({
+      ship: {
+        ...state.ship,
+        slots: newSlots,
+        inventory: [...state.ship.inventory, moduleId],
+        maxShield: newMaxShield,
+        cargoCapacity: newCargoCapacity,
+        currentShield,
+      },
+      cargo: newCargo,
+    });
+    get().saveGame();
+    return true;
+  },
+
+  hasScanner: () => {
+    const state = get();
+    return hasScannerModule(state.ship.slots);
+  },
+
+  getEffectiveMaxShield: () => {
+    const state = get();
+    const baseShield = getShieldAtLevel(state.ship.shieldLevel);
+    const shieldBonus = getTotalShieldBonus(state.ship.slots);
+    return baseShield + shieldBonus;
+  },
+
+  getEffectiveCargoCapacity: () => {
+    const state = get();
+    const baseCargo = getCargoAtLevel(state.ship.cargoLevel);
+    const cargoBonus = getTotalCargoBonus(state.ship.slots);
+    return baseCargo + cargoBonus;
+  },
+
+  getScannerTier: () => {
+    const state = get();
+    return getScannerTier(state.ship.slots);
+  },
+
+  hasPricePredictionModule: () => {
+    const state = get();
+    return hasPricePrediction(state.ship.slots);
+  },
+
+  getTrendAccuracyBonus: () => {
+    const state = get();
+    return getTrendAccuracyBonus(state.ship.slots);
+  },
+
+  getInstalledModulesList: () => {
+    const state = get();
+    return getInstalledModules(state.ship.slots);
   },
 
   startTravel: (toPlanetId) => {

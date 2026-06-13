@@ -19,6 +19,29 @@ export interface Good {
   basePrice: number;
   volatility: number;
   preferredPlanetType: PlanetType;
+  hidden?: boolean;
+}
+
+export type ModuleType = 'scanner' | 'armor' | 'cargo_expander';
+
+export type ScannerTier = 0 | 1 | 2 | 3;
+
+export interface Module {
+  id: string;
+  type: ModuleType;
+  tier: number;
+  name: string;
+  icon: string;
+  description: string;
+  price: number;
+  effect: {
+    shieldBonus?: number;
+    cargoBonus?: number;
+    revealHiddenGoods?: boolean;
+    scannerTier?: ScannerTier;
+    trendAccuracyBonus?: number;
+    pricePrediction?: boolean;
+  };
 }
 
 export interface UpgradeLevel {
@@ -61,6 +84,8 @@ export interface ShipState {
   maxShield: number;
   cargoCapacity: number;
   damage: number;
+  slots: (string | null)[];
+  inventory: string[];
 }
 
 export interface TravelState {

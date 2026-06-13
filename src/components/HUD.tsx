@@ -1,5 +1,6 @@
 import { useGameStore } from '../store/useGameStore';
 import { getPlanet } from '../data/planets';
+import { getInstalledModules, SLOT_COUNT } from '../data/modules';
 
 export default function HUD() {
   const credits = useGameStore((s) => s.credits);
@@ -7,6 +8,7 @@ export default function HUD() {
   const cargo = useGameStore((s) => s.cargo);
   const currentPlanetId = useGameStore((s) => s.currentPlanetId);
   const statistics = useGameStore((s) => s.statistics);
+  const setView = useGameStore((s) => s.setView);
 
   const planet = getPlanet(currentPlanetId);
   const cargoUsed = cargo.reduce((sum, c) => sum + c.quantity, 0);
@@ -26,6 +28,8 @@ export default function HUD() {
       : cargoPercent > 70
       ? 'bg-neon-orange'
       : 'bg-neon-green';
+
+  const installedModules = getInstalledModules(ship.slots);
 
   return (
     <div className="w-full h-[60px] panel flex items-center px-4 gap-6 flex-shrink-0">
@@ -71,6 +75,39 @@ export default function HUD() {
             击败海盗 <span className="text-neon-orange font-semibold">{statistics.piratesDefeated}</span>
           </span>
         </div>
+      </div>
+
+      <div className="flex items-center justify-center gap-1 px-3 py-1 rounded-lg bg-space-800/50 border border-slate-700/50">
+        <span className="text-[10px] font-mono font-bold text-slate-500 mr-1 tracking-wider">MODULES</span>
+        {installedModules.length === 0 ? (
+          <span className="text-xs text-slate-600 italic">空</span>
+        ) : (
+          installedModules.map((m, i) => (
+            <div
+              key={i}
+              className="relative group cursor-help"
+              title={`${m.name} · T${m.tier}\n${m.description}`}
+            >
+              <span className="text-lg">{m.icon}</span>
+              <span className="absolute -bottom-0.5 -right-0.5 text-[8px] font-bold bg-space-900 text-white px-1 rounded border border-slate-600">
+                T{m.tier}
+              </span>
+              <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 bg-space-900 border border-slate-600 rounded-lg text-xs whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">
+                <div className="font-bold text-white">{m.name} · T{m.tier}</div>
+                <div className="text-slate-400 mt-0.5">{m.description}</div>
+              </div>
+            </div>
+          ))
+        )}
+        {Array.from({ length: SLOT_COUNT - installedModules.length }, (_, i) => (
+          <span key={`empty-${i}`} className="text-lg opacity-20">🔌</span>
+        ))}
+        <button
+          onClick={() => setView('upgrade')}
+          className="ml-2 px-2 py-0.5 text-[10px] font-bold text-neon-cyan border border-neon-cyan/40 rounded hover:bg-neon-cyan/10 transition"
+        >
+          管理
+        </button>
       </div>
 
       <div className="flex items-center justify-center gap-2 px-4">

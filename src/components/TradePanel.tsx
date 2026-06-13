@@ -16,7 +16,16 @@ export default function TradePanel() {
     buyGood,
     sellGood,
     getCargoUsed,
+    hasScanner,
+    getScannerTier,
+    hasPricePredictionModule,
+    getTrendAccuracyBonus,
   } = useGameStore();
+
+  const hasScannerModule = hasScanner();
+  const scannerTier = getScannerTier();
+  const hasPrediction = hasPricePredictionModule();
+  const accuracyBonus = getTrendAccuracyBonus();
 
   const [quantities, setQuantities] = React.useState<Record<string, number>>(
     () => Object.fromEntries(GOODS.map((g) => [g.id, 1]))
@@ -27,6 +36,8 @@ export default function TradePanel() {
   const cargoUsed = getCargoUsed();
   const cargoCapacity = ship.cargoCapacity;
   const cargoPercent = (cargoUsed / cargoCapacity) * 100;
+
+  const visibleGoods = GOODS.filter((g) => hasScannerModule || !g.hidden);
 
   const setQuantity = (goodId: string, value: number) => {
     setQuantities((prev) => ({ ...prev, [goodId]: Math.max(1, value) }));
@@ -81,14 +92,45 @@ export default function TradePanel() {
 
   const getSDInfo = (goodId: string) => {
     const sdValue = marketState.planetSupplyDemand[currentPlanetId]?.[goodId] ?? 0;
-    return describeSD(sdValue);
+    const adjustedSD = sdValue + (accuracyBonus / 100) * Math.sign(sdValue);
+    return describeSD(adjustedSD);
   };
+
+  const getPricePrediction = (goodId: string) => {
+    if (!hasPrediction) return null;
+    const good = GOODS.find((g) => g.id === goodId);
+    const price = currentPrices[goodId];
+    if (!good || !price) return null;
+    const trendValue = marketState.globalTrends[goodId]?.value ?? 0;
+    const volatility = good.volatility;
+    const predictPct = trendValue * volatility * 0.3;
+    const predictedHigh = Math.round(price * (1 + Math.abs(predictPct) + volatility * 0.1));
+    const predictedLow = Math.round(price * (1 - Math.abs(predictPct) - volatility * 0.1));
+    const direction = predictPct >= 0 ? 'up' : 'down';
+    const confidence = Math.min(95, 60 + Math.abs(Math.round(trendValue * 40)) + accuracyBonus);
+    return { predictedLow, predictedHigh, direction, confidence };
+  };
+
+  const getScannerLevelLabel = () => {
+    if (scannerTier === 0) return null;
+    const labels = ['', '📡 基础扫描', '🛰️ 高级扫描', '🔭 量子扫描'];
+    return labels[scannerTier] || null;
+  };
+
+  const scannerLabel = getScannerLevelLabel();
 
   return (
     <div className="flex h-full w-full gap-6 p-6">
       <div className="flex-1">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-2xl font-bold text-white">星际贸易市场</h2>
+          <div className="flex items-center gap-3">
+            <h2 className="text-2xl font-bold text-white">星际贸易市场</h2>
+            {scannerLabel && (
+              <span className="rounded-lg bg-purple-500/15 px-3 py-1.5 text-sm font-semibold text-purple-400 border border-purple-500/30">
+                {scannerLabel} 已激活
+              </span>
+            )}
+          </div>
           <div className="rounded-lg bg-yellow-500/10 px-4 py-2 text-yellow-400">
             <span className="text-sm opacity-80">信用点</span>
             <span className="ml-2 text-xl font-bold">₵{credits.toLocaleString()}</span>
@@ -96,7 +138,7 @@ export default function TradePanel() {
         </div>
 
         <div className="grid grid-cols-3 gap-4">
-          {GOODS.map((good) => {
+          {visibleGoods.map((good) => {
             const price = currentPrices[good.id] || good.basePrice;
             const qty = quantities[good.id] || 1;
             const maxBuy = getMaxBuy(good.id);
@@ -108,17 +150,30 @@ export default function TradePanel() {
             const canSell = maxSell >= qty;
             const trendInfo = getTrendInfo(good.id);
             const sdInfo = getSDInfo(good.id);
+            const prediction = getPricePrediction(good.id);
 
             return (
               <div
                 key={good.id}
-                className="rounded-xl border border-slate-700/50 bg-slate-800/60 p-4 backdrop-blur-sm"
+                className={cn(
+                  'rounded-xl border p-4 backdrop-blur-sm transition-all',
+                  good.hidden
+                    ? 'border-purple-500/40 bg-purple-900/20 shadow-[0_0_20px_rgba(124,58,237,0.15)]'
+                    : 'border-slate-700/50 bg-slate-800/60'
+                )}
               >
                 <div className="mb-3 flex items-start justify-between">
                   <div className="flex items-center gap-3">
                     <div className="text-3xl">{good.icon}</div>
                     <div>
-                      <div className="font-semibold text-white">{good.name}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-white">{good.name}</span>
+                        {good.hidden && (
+                          <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-purple-300">
+                            黑市
+                          </span>
+                        )}
+                      </div>
                       <div className="text-xs text-slate-400">持有: {owned}</div>
                     </div>
                   </div>
@@ -133,6 +188,35 @@ export default function TradePanel() {
                   </div>
                 </div>
 
+                {prediction && (
+                  <div className="mb-2.5 rounded-lg bg-slate-900/60 border border-slate-600/30 px-3 py-2">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                        价格预测
+                      </span>
+                      <span className={cn(
+                        'text-[10px] font-bold',
+                        prediction.direction === 'up' ? 'text-emerald-400' : 'text-rose-400'
+                      )}>
+                        {prediction.direction === 'up' ? '↗ 看涨' : '↘ 看跌'} · {prediction.confidence}%
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-rose-400/80">低位 ₵{prediction.predictedLow}</span>
+                      <div className="flex-1 mx-2 h-1.5 rounded-full bg-slate-700 overflow-hidden">
+                        <div
+                          className={cn(
+                            'h-full rounded-full',
+                            prediction.direction === 'up' ? 'bg-emerald-500' : 'bg-rose-500'
+                          )}
+                          style={{ width: `${prediction.confidence}%` }}
+                        />
+                      </div>
+                      <span className="text-emerald-400/80">高位 ₵{prediction.predictedHigh}</span>
+                    </div>
+                  </div>
+                )}
+
                 <div className="mb-3 flex items-center gap-2 text-xs">
                   <span className={cn('rounded px-1.5 py-0.5', trendInfo.color, 'bg-white/5')}>
                     {trendInfo.label}
@@ -140,6 +224,11 @@ export default function TradePanel() {
                   <span className={cn('rounded px-1.5 py-0.5', sdInfo.color, 'bg-white/5')}>
                     {sdInfo.label}
                   </span>
+                  {scannerTier >= 3 && (
+                    <span className="rounded px-1.5 py-0.5 bg-cyan-500/15 text-cyan-300 border border-cyan-500/20">
+                      精度+{accuracyBonus}%
+                    </span>
+                  )}
                 </div>
 
                 <div className="mb-3 flex items-center gap-2">

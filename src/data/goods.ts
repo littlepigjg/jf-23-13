@@ -49,6 +49,33 @@ export const GOODS: Good[] = [
     volatility: 0.55,
     preferredPlanetType: 'home',
   },
+  {
+    id: 'rare_crystal',
+    name: '稀有水晶',
+    icon: '💠',
+    basePrice: 800,
+    volatility: 0.6,
+    preferredPlanetType: 'trade',
+    hidden: true,
+  },
+  {
+    id: 'alien_tech',
+    name: '外星科技',
+    icon: '🛸',
+    basePrice: 1200,
+    volatility: 0.7,
+    preferredPlanetType: 'industrial',
+    hidden: true,
+  },
+  {
+    id: 'genome_sample',
+    name: '基因样本',
+    icon: '🧬',
+    basePrice: 950,
+    volatility: 0.65,
+    preferredPlanetType: 'resource',
+    hidden: true,
+  },
 ];
 
 export const getGood = (id: string): Good | undefined => {
