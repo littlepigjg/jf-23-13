@@ -16,6 +16,11 @@ import {
   SLOT_COUNT,
 } from '../data/modules';
 import type { Module, ModuleType } from '../types/game';
+import {
+  previewUninstall,
+  previewInstall,
+  getCargoUsed as calcCargoUsed,
+} from '../utils/slotUtils';
 
 const UpgradePanel = () => {
   const {
@@ -35,37 +40,29 @@ const UpgradePanel = () => {
   const [selectedSlot, setSelectedSlot] = React.useState<number | null>(null);
   const [activeTab, setActiveTab] = React.useState<'upgrades' | 'modules'>('upgrades');
   const [uninstallConfirmSlot, setUninstallConfirmSlot] = React.useState<number | null>(null);
-
-  const cargoUsed = cargo.reduce((s, c) => s + c.quantity, 0);
-
-  const wouldOverloadOnUninstall = (slotIndex: number): boolean => {
-    const moduleId = ship.slots[slotIndex];
-    if (!moduleId) return false;
-    const module = getModule(moduleId);
-    if (!module?.effect.cargoBonus) return false;
-    const newCargoBonus = cargoBonus - module.effect.cargoBonus;
-    const newCapacity = cargoBase + newCargoBonus;
-    return cargoUsed > newCapacity;
-  };
-
-  const getOverloadAmount = (slotIndex: number): number => {
-    const moduleId = ship.slots[slotIndex];
-    if (!moduleId) return 0;
-    const module = getModule(moduleId);
-    if (!module?.effect.cargoBonus) return 0;
-    const newCargoBonus = cargoBonus - module.effect.cargoBonus;
-    const newCapacity = cargoBase + newCargoBonus;
-    return Math.max(0, cargoUsed - newCapacity);
-  };
-
-  const shieldMissing = ship.maxShield - ship.currentShield;
-  const repairCost = shieldMissing * 2;
-  const showRepair = shieldMissing > 0;
+  const [installConfirm, setInstallConfirm] = React.useState<{ moduleId: string; slotIndex: number } | null>(null);
 
   const shieldBase = getShieldAtLevel(ship.shieldLevel);
   const cargoBase = getCargoAtLevel(ship.cargoLevel);
   const shieldBonus = getTotalShieldBonus(ship.slots);
   const cargoBonus = getTotalCargoBonus(ship.slots);
+  const cargoUsed = calcCargoUsed(cargo);
+
+  const getUninstallPreview = (slotIndex: number) =>
+    previewUninstall(slotIndex, ship.slots, ship.shieldLevel, ship.cargoLevel, cargo);
+
+  const getInstallPreview = (moduleId: string, slotIndex: number) =>
+    previewInstall(moduleId, slotIndex, ship.slots, ship.shieldLevel, ship.cargoLevel, cargo);
+
+  const wouldOverloadOnUninstall = (slotIndex: number): boolean =>
+    getUninstallPreview(slotIndex).willOverload;
+
+  const getOverloadAmount = (slotIndex: number): number =>
+    getUninstallPreview(slotIndex).overloadAmount;
+
+  const shieldMissing = ship.maxShield - ship.currentShield;
+  const repairCost = shieldMissing * 2;
+  const showRepair = shieldMissing > 0;
 
   const shieldNext = ship.shieldLevel < SHIELD_UPGRADES.length
     ? SHIELD_UPGRADES[ship.shieldLevel]
@@ -228,10 +225,26 @@ const UpgradePanel = () => {
   };
 
   const handleInstallToSlot = (moduleId: string) => {
-    if (selectedSlot !== null) {
+    if (selectedSlot === null) return;
+    const preview = getInstallPreview(moduleId, selectedSlot);
+    if (preview.willOverload) {
+      setInstallConfirm({ moduleId, slotIndex: selectedSlot });
+    } else {
       installModule(moduleId, selectedSlot);
       setSelectedSlot(null);
     }
+  };
+
+  const confirmInstall = () => {
+    if (installConfirm !== null) {
+      installModule(installConfirm.moduleId, installConfirm.slotIndex);
+      setInstallConfirm(null);
+      setSelectedSlot(null);
+    }
+  };
+
+  const cancelInstall = () => {
+    setInstallConfirm(null);
   };
 
   const renderUpgradeCard = (upgrade: typeof upgrades[0]) => {
@@ -317,6 +330,12 @@ const UpgradePanel = () => {
     const sellPrice = Math.floor(module.price * 0.7);
     const tierStars = getTierStars(module.tier);
 
+    const installPreview = selectedSlot !== null
+      ? getInstallPreview(module.id, selectedSlot)
+      : null;
+    const willInstallOverload = installPreview?.willOverload ?? false;
+    const installOverloadAmount = installPreview?.overloadAmount ?? 0;
+
     return (
       <div
         className={`rounded-xl border p-4 transition-all ${
@@ -369,18 +388,30 @@ const UpgradePanel = () => {
         {inSlot && slotIndex !== undefined ? (
           <button
             onClick={() => handleSlotClick(slotIndex)}
-            className="w-full py-2 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold transition shadow-md shadow-rose-500/20"
+            className={`w-full py-2 rounded-md text-white text-sm font-semibold transition shadow-md ${
+              wouldOverloadOnUninstall(slotIndex)
+                ? 'bg-rose-700 hover:bg-rose-600 shadow-rose-500/30'
+                : 'bg-rose-600 hover:bg-rose-500 shadow-rose-500/20'
+            }`}
           >
-            🔧 拆卸模块
+            {wouldOverloadOnUninstall(slotIndex)
+              ? `⚠ 拆卸 (丢 ${getOverloadAmount(slotIndex)} 件)`
+              : '🔧 拆卸模块'}
           </button>
         ) : owned ? (
           <div className="flex gap-2">
             {selectedSlot !== null && (
               <button
                 onClick={() => handleInstallToSlot(module.id)}
-                className="flex-1 py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition shadow-md shadow-emerald-500/20"
+                className={`flex-1 py-2 rounded-md text-white text-sm font-semibold transition shadow-md ${
+                  willInstallOverload
+                    ? 'bg-rose-600 hover:bg-rose-500 shadow-rose-500/30'
+                    : 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-500/20'
+                }`}
               >
-                ⚡ 安装到插槽 {selectedSlot + 1}
+                {willInstallOverload
+                  ? `⚠ 安装 (丢 ${installOverloadAmount} 件)`
+                  : `⚡ 安装到插槽 ${selectedSlot + 1}`}
               </button>
             )}
             <button
@@ -678,6 +709,59 @@ const UpgradePanel = () => {
                 className="flex-1 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold transition shadow-lg shadow-rose-500/30"
               >
                 确认拆卸
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {installConfirm !== null && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-xl border-2 border-rose-500/50 bg-space-900 p-6 shadow-2xl shadow-rose-500/20">
+            <div className="mb-4 flex items-center gap-3">
+              <span className="text-4xl">⚠️</span>
+              <div>
+                <h3 className="text-xl font-bold text-rose-400">确认安装模块</h3>
+                <p className="text-sm text-slate-400">
+                  {(() => {
+                    const preview = getInstallPreview(installConfirm.moduleId, installConfirm.slotIndex);
+                    return preview.replacesExisting
+                      ? `替换 SLOT-${installConfirm.slotIndex + 1} 中的已有模块`
+                      : `安装到 SLOT-${installConfirm.slotIndex + 1}`;
+                  })()}
+                </p>
+              </div>
+            </div>
+            <div className="mb-5 rounded-lg bg-rose-500/10 border border-rose-500/30 p-4">
+              <p className="text-sm text-slate-300 leading-relaxed">
+                安装 <span className="font-bold text-emerald-300">{getModule(installConfirm.moduleId)?.name}</span> 后，
+                货舱容量将变为{' '}
+                <span className="font-bold text-yellow-300">
+                  {getInstallPreview(installConfirm.moduleId, installConfirm.slotIndex).newCargoCapacity}
+                </span>
+                。
+              </p>
+              <p className="mt-2 text-sm text-rose-300 font-semibold">
+                你将丢失 <span className="text-lg">{getInstallPreview(installConfirm.moduleId, installConfirm.slotIndex).overloadAmount}</span> 件货物！
+              </p>
+              {getInstallPreview(installConfirm.moduleId, installConfirm.slotIndex).replacesExisting && getInstallPreview(installConfirm.moduleId, installConfirm.slotIndex).replacedModuleId && (
+                <p className="mt-2 text-xs text-slate-400">
+                  原模块 <span className="text-cyan-300">{getModule(getInstallPreview(installConfirm.moduleId, installConfirm.slotIndex).replacedModuleId!)?.name}</span> 会退还到库存。
+                </p>
+              )}
+            </div>
+            <div className="flex gap-3">
+              <button
+                onClick={cancelInstall}
+                className="flex-1 py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white font-semibold transition"
+              >
+                取消
+              </button>
+              <button
+                onClick={confirmInstall}
+                className="flex-1 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold transition shadow-lg shadow-rose-500/30"
+              >
+                确认安装
               </button>
             </div>
           </div>
